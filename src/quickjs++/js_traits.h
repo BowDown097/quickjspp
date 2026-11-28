@@ -53,6 +53,25 @@ namespace qjs
             return result;
         }
 
+        template<typename R, typename... Args>
+        static auto unwrap_function(JSContext* ctx, JSValue func_obj, JSValue this_obj)
+        {
+            if (!JS_IsFunction(ctx, func_obj))
+                throw exception(ctx, JS_TYPE_ERROR, "Expected a function or nullish value");
+
+            auto scoped_func = std::make_shared<scoped_jsvalue>(ctx, JS_DupValue(ctx, func_obj));
+            auto scoped_this = std::make_shared<scoped_jsvalue>(ctx, JS_DupValue(ctx, this_obj));
+
+            return [ctx, scoped_func = std::move(scoped_func), scoped_this = std::move(scoped_this)](Args... args) -> R {
+                wrapped_args<Args...> argv(ctx, std::forward<Args>(args)...);
+                JSValue result = JS_Call(
+                    ctx, scoped_func->get(), scoped_this->get(), argv.size(), argv.data());
+                if (JS_IsException(result))
+                    throw exception(ctx);
+                return detail::unwrap_free<R>(ctx, result);
+            };
+        }
+
         template<typename T>
         static T unwrap_tuple(JSContext* ctx, JSValueConst val)
         {
@@ -737,17 +756,7 @@ namespace qjs
         {
             if (JS_IsNull(val) || JS_IsUndefined(val))
                 return {};
-
-            if (!JS_IsFunction(ctx, val))
-                throw exception(ctx, JS_TYPE_ERROR, "Expected a function or nullish value");
-
-            return [ctx, func_obj = std::make_shared<detail::scoped_jsvalue>(ctx, JS_DupValue(ctx, val))](Args... args) -> R {
-                detail::wrapped_args<Args...> argv(ctx, std::forward<Args>(args)...);
-                JSValue result = JS_Call(ctx, func_obj->get(), JS_UNDEFINED, argv.size(), argv.data());
-                if (JS_IsException(result))
-                    throw exception(ctx);
-                return detail::unwrap_free<R>(ctx, result);
-            };
+            return detail::unwrap_function<R, Args...>(ctx, val, JS_UNDEFINED);
         }
 
         template<typename Functor> requires std::is_invocable_r_v<R, Functor, Args...>

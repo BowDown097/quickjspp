@@ -75,6 +75,19 @@ namespace qjs
             {
                 return as<value>().invoke(std::forward<Args>(args)...);
             }
+
+            template<typename F, typename... Args>
+            void invoke_member_then(F&& callback, const char* name, Args&&... args) const
+            {
+                return as<value>().invoke_member_then(
+                    std::forward<F>(callback), name, std::forward<Args>(args)...);
+            }
+
+            template<typename... Args>
+            void invoke_member(const char* name, Args&&... args) const
+            {
+                return as<value>().invoke_member(name, std::forward<Args>(args)...);
+            }
         };
 
         /** Creates getters/setters for a class member variable to be used with the JavaScript runtime. */
@@ -311,16 +324,15 @@ namespace qjs
         template<typename F, typename... Args>
         void invoke_then(F&& callback, Args&&... args) const
         {
-            using Traits = function_traits<F>;
-            if constexpr (Traits::arity > 0)
+            if constexpr (function_traits<F>::arity > 0)
             {
-                return invoke_then_impl<typename Traits::template arg<0>>(
-                    std::forward<F>(callback), std::forward<Args>(args)...);
+                return invoke_then_impl<typename function_traits<F>::template arg<0>>(
+                    std::forward<F>(callback), v, JS_UNDEFINED, std::forward<Args>(args)...);
             }
             else
             {
                 return invoke_then_impl<void>(
-                    std::forward<F>(callback), std::forward<Args>(args)...);
+                    std::forward<F>(callback), v, JS_UNDEFINED, std::forward<Args>(args)...);
             }
         }
 
@@ -328,7 +340,32 @@ namespace qjs
         template<typename... Args>
         void invoke(Args&&... args) const
         {
-            return invoke_then_impl<void>([] {}, std::forward<Args>(args)...);
+            return invoke_then_impl<void>([] {}, v, JS_UNDEFINED, std::forward<Args>(args)...);
+        }
+
+        /** Invoke a member function of this value with the given arguments and callback. */
+        template<typename F, typename... Args>
+        void invoke_member_then(F&& callback, const char* name, Args&&... args) const
+        {
+            value member = (*this)[name];
+            if constexpr (function_traits<F>::arity > 0)
+            {
+                return invoke_then_impl<typename function_traits<F>::template arg<0>>(
+                    std::forward<F>(callback), member.v, v, std::forward<Args>(args)...);
+            }
+            else
+            {
+                return invoke_then_impl<void>(
+                    std::forward<F>(callback), member.v, v, std::forward<Args>(args)...);
+            }
+        }
+
+        /** Basically invoke_member_then, but with no callback. */
+        template<typename... Args>
+        void invoke_member(const char* name, Args&&... args) const
+        {
+            value member = (*this)[name];
+            return invoke_then_impl<void>([] {}, member.v, v, std::forward<Args>(args)...);
         }
 
         // type checking functions
@@ -363,43 +400,52 @@ namespace qjs
         bool is_promise() const { return JS_IsPromise(v); }
     private:
         template<typename R, typename F, typename... Args>
-            requires std::is_void_v<R> || std::invocable<F, std::remove_reference_t<R>&&>
-        void invoke_then_impl(F&& callback, Args&&... args) const
+            requires
+                (std::is_void_v<R> && std::invocable<F>) ||
+                (!std::is_void_v<R> && std::invocable<F, std::remove_cvref_t<R>>)
+        void invoke_then_impl(F&& callback, JSValue func_obj, JSValue this_obj, Args&&... args) const
         {
-            JSPromiseStateEnum promiseState = JS_PromiseState(ctx, v);
+            JSPromiseStateEnum promiseState = JS_PromiseState(ctx, func_obj);
             if (promiseState == JS_PROMISE_PENDING)
             {
-                handle_pending_promise<R>(std::forward<F>(callback), ctx, v);
+                handle_pending_promise<R>(std::forward<F>(callback), ctx, func_obj);
             }
             else if (promiseState == JS_PROMISE_FULFILLED)
             {
                 if constexpr (std::is_void_v<R>)
-                    callback();
-                else
-                    callback(detail::unwrap_free<std::remove_cvref_t<R>>(ctx, JS_PromiseResult(ctx, v)));
-            }
-            else if (promiseState == JS_PROMISE_REJECTED)
-            {
-                JS_Throw(ctx, JS_PromiseResult(ctx, v));
-                throw exception(ctx);
-            }
-            else if (is_async_function())
-            {
-                // async functions will return a pending promise that we can immediately handle
-                value promise = as<std::function<value(Args...)>>()(std::forward<Args>(args)...);
-                handle_pending_promise<R>(std::forward<F>(callback), ctx, promise.v);
-            }
-            else if (is_function())
-            {
-                using func_type = std::function<std::remove_cvref_t<R>(Args...)>;
-                if constexpr (std::is_void_v<R>)
                 {
-                    as<func_type>()(std::forward<Args>(args)...);
-                    callback();
+                    std::forward<F>(callback)();
                 }
                 else
                 {
-                    callback(as<func_type>()(std::forward<Args>(args)...));
+                    std::forward<F>(callback)(
+                        detail::unwrap_free<std::remove_cvref_t<R>>(
+                            ctx, JS_PromiseResult(ctx, func_obj)));
+                }
+            }
+            else if (promiseState == JS_PROMISE_REJECTED)
+            {
+                JS_Throw(ctx, JS_PromiseResult(ctx, func_obj));
+                throw exception(ctx);
+            }
+            else if (JS_IsAsyncFunction(func_obj))
+            {
+                // async functions will return a pending promise that we can immediately handle
+                auto func = detail::unwrap_function<value, Args...>(ctx, func_obj, this_obj);
+                value promise = func(std::forward<Args>(args)...);
+                handle_pending_promise<R>(std::forward<F>(callback), ctx, promise.v);
+            }
+            else if (JS_IsFunction(ctx, func_obj))
+            {
+                auto func = detail::unwrap_function<std::remove_cvref_t<R>, Args...>(ctx, func_obj, this_obj);
+                if constexpr (std::is_void_v<R>)
+                {
+                    func(std::forward<Args>(args)...);
+                    std::forward<F>(callback)();
+                }
+                else
+                {
+                    std::forward<F>(callback)(func(std::forward<Args>(args)...));
                 }
             }
             else
@@ -417,9 +463,9 @@ namespace qjs
                 if (auto cb = static_cast<std::decay_t<F>*>(opaque))
                 {
                     if constexpr (std::is_void_v<R>)
-                        (*cb)();
+                        (std::move(*cb))();
                     else
-                        (*cb)(js_traits<std::remove_cvref_t<R>>::unwrap(ctx, argv[0]));
+                        (std::move(*cb))(js_traits<std::remove_cvref_t<R>>::unwrap(ctx, argv[0]));
                 }
                 return JS_NULL;
             };
