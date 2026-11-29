@@ -3,4 +3,4 @@
 	url = https://github.com/Neargye/nameof
 [submodule "quickjs"]
 	path = deps/quickjs
-	url = https://github.com/quickjs-ng/quickjs
+	url = https://github.com/BowDown097/quickjs

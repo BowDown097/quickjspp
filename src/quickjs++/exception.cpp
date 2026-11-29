@@ -4,20 +4,19 @@
 
 namespace qjs
 {
-    exception::exception(JSContext* ctx, JSErrorEnum error, std::source_location loc, const char* fmt, ...)
-        : m_ctx(ctx), m_location(loc)
+    exception::exception(JSContext* ctx, JSErrorEnum error, const char* fmt, ...) : m_ctx(ctx)
     {
         va_list args;
         va_start(args, fmt);
 
         switch (error)
         {
-        case JS_INTERNAL_ERROR: JS_ThrowInternalError(ctx, fmt, args); break;
-        case JS_PLAIN_ERROR: JS_ThrowPlainError(ctx, fmt, args); break;
-        case JS_RANGE_ERROR: JS_ThrowRangeError(ctx, fmt, args); break;
-        case JS_REFERENCE_ERROR: JS_ThrowReferenceError(ctx, fmt, args); break;
-        case JS_SYNTAX_ERROR: JS_ThrowSyntaxError(ctx, fmt, args); break;
-        case JS_TYPE_ERROR: JS_ThrowTypeError(ctx, fmt, args); break;
+        case JS_INTERNAL_ERROR: JS_ThrowInternalErrorV(ctx, fmt, args); break;
+        case JS_PLAIN_ERROR: JS_ThrowPlainErrorV(ctx, fmt, args); break;
+        case JS_RANGE_ERROR: JS_ThrowRangeErrorV(ctx, fmt, args); break;
+        case JS_REFERENCE_ERROR: JS_ThrowReferenceErrorV(ctx, fmt, args); break;
+        case JS_SYNTAX_ERROR: JS_ThrowSyntaxErrorV(ctx, fmt, args); break;
+        case JS_TYPE_ERROR: JS_ThrowTypeErrorV(ctx, fmt, args); break;
         }
 
         va_end(args);
@@ -28,13 +27,38 @@ namespace qjs
         return context::get(m_ctx);
     }
 
+    std::string exception::get_message() const
+    {
+        return error_message(get_value());
+    }
+
     value exception::get_value() const
     {
         return get_context().get_exception();
     }
 
-    const std::source_location& exception::location() const noexcept
+    std::string error_message(const qjs::value& error)
     {
-        return m_location;
+        if (!error.is_error())
+            return !error.is_nullish() ? error.as<std::string>() : std::string{};
+
+        auto name = error["name"].as<std::string_view>();
+        auto message = error["message"].as<std::string_view>();
+        auto stack = error["stack"].as<std::string_view>();
+
+        std::string result;
+        result.reserve(name.size() + 2 + message.size() + (stack.empty() ? 0 : 1 + stack.size()));
+        result += name;
+        result += ':';
+        result += ' ';
+        result += message;
+
+        if (!stack.empty())
+        {
+            result += '\n';
+            result += stack;
+        }
+
+        return result;
     }
 }
