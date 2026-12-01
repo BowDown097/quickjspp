@@ -30,8 +30,8 @@ namespace qjs
             }
         };
 
-        template<typename Key, typename Value>
-        std::vector<std::pair<Key, Value>> get_property_entries(JSContext* ctx, JSValueConst v)
+        template<typename Key, typename Value, template<typename> typename Container = std::vector>
+        Container<std::pair<Key, Value>> get_property_entries(JSContext* ctx, JSValueConst v)
         {
             if (!JS_IsObject(v))
                 throw exception(ctx, JS_TYPE_ERROR, "Value is not an object");
@@ -40,17 +40,14 @@ namespace qjs
             if (JS_GetOwnPropertyNames(ctx, &list.props, &list.length, v, JS_GPN_STRING_MASK) != 0)
                 throw exception(ctx, JS_INTERNAL_ERROR, "Could not get properties of value");
 
-            std::vector<std::pair<Key, Value>> result;
-            result.reserve(list.length);
-
-            for (uint32_t i = 0; i < list.length; ++i)
-            {
-                result.emplace_back(
-                    unwrap_free<Key>(ctx, JS_AtomToValue(ctx, list.props[i].atom)),
-                    unwrap_free<Value>(ctx, JS_GetProperty(ctx, v, list.props[i].atom)));
-            }
-
-            return result;
+            return make_from_range<Container<std::pair<Key, Value>>>(
+                std::views::iota(static_cast<uint32_t>(0), list.length)
+                | std::views::transform([&](uint32_t i) {
+                    return std::make_pair(
+                        unwrap_free<Key>(ctx, JS_AtomToValue(ctx, list.props[i].atom)),
+                        unwrap_free<Value>(ctx, JS_GetProperty(ctx, v, list.props[i].atom)));
+                  })
+                | std::views::common);
         }
 
         template<typename R, typename... Args>
@@ -687,9 +684,12 @@ namespace qjs
             if (!JS_IsArray(val) || JS_GetLength(ctx, val, &length) != 0)
                 throw exception(ctx, JS_TYPE_ERROR, "js_traits<%s>::unwrap expects array", qjs_nameof<Range>());
 
-            auto transform = [&](int64_t i) { return detail::unwrap_free<value_type>(ctx, JS_GetPropertyInt64(ctx, val, i)); };
             return detail::make_from_range<Range>(
-                std::views::iota(0LL, length) | std::views::transform(transform) | std::views::common);
+                std::views::iota(static_cast<int64_t>(0), length)
+                | std::views::transform([&](int64_t i) {
+                    return detail::unwrap_free<value_type>(ctx, JS_GetPropertyInt64(ctx, val, i));
+                  })
+                | std::views::common);
         }
 
         static JSValue wrap(JSContext* ctx, const Range& val)
