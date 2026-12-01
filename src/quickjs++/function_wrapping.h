@@ -2,6 +2,7 @@
 #include "exception.h"
 #include "function_traits.h"
 #include "utility.h"
+#include <optional>
 
 namespace qjs
 {

@@ -455,8 +455,8 @@ namespace qjs
         template<auto FGet, auto FSet = nullptr>
         class_registrar& property(const char* name)
         {
-            js_traits<std::shared_ptr<T>>::template ensure_can_cast_to_base<FGet>();
-            js_traits<std::shared_ptr<T>>::template ensure_can_cast_to_base<FSet>();
+            js_traits<std::shared_ptr<T>>::template ensure_can_cast_to_base<FGet>(m_context.ctx);
+            js_traits<std::shared_ptr<T>>::template ensure_can_cast_to_base<FSet>(m_context.ctx);
             if constexpr (std::is_null_pointer_v<decltype(FSet)>)
                 m_prototype.add_getter<FGet>(name);
             else
