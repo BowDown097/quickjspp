@@ -43,7 +43,7 @@ namespace qjs
             } m_storage;
         };
 
-        template <typename T, std::size_t I, std::size_t NArgs>
+        template<typename T, std::size_t I, std::size_t NArgs>
         struct unwrap_arg_impl
         {
             static auto unwrap(JSContext* ctx, int argc, JSValueConst* argv)
@@ -54,7 +54,18 @@ namespace qjs
             }
         };
 
-        template <typename T, std::size_t I, std::size_t NArgs>
+        template<typename T, std::size_t I, std::size_t NArgs>
+        struct unwrap_arg_impl<std::optional<T>, I, NArgs>
+        {
+            static std::optional<T> unwrap(JSContext* ctx, int argc, JSValueConst* argv)
+            {
+                if (argc <= I)
+                    return std::nullopt;
+                return js_traits<T>::unwrap(ctx, argv[I]);
+            }
+        };
+
+        template<typename T, std::size_t I, std::size_t NArgs>
         struct unwrap_arg_impl<rest<T>, I, NArgs>
         {
             static rest<T> unwrap(JSContext* ctx, int argc, JSValueConst* argv)
@@ -68,7 +79,7 @@ namespace qjs
             }
         };
 
-        template <typename Tuple, std::size_t Offset>
+        template<typename Tuple, std::size_t Offset>
         auto unwrap_args_impl(JSContext* ctx, int argc, JSValueConst* argv)
         {
             return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
@@ -82,7 +93,7 @@ namespace qjs
             }(std::make_index_sequence<std::tuple_size_v<Tuple> - Offset>());
         }
 
-        template <typename Tuple, std::size_t Begin = 0>
+        template<typename Tuple, std::size_t Begin = 0>
         auto unwrap_args(JSContext* ctx, int argc, JSValueConst* argv)
         {
             static constexpr std::size_t TupleSize = std::tuple_size_v<Tuple>;
