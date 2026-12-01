@@ -54,7 +54,7 @@ namespace qjs
         static auto unwrap_function(JSContext* ctx, JSValue func_obj, JSValue this_obj)
         {
             if (!JS_IsFunction(ctx, func_obj))
-                throw exception(ctx, JS_TYPE_ERROR, "Expected a function or nullish value");
+                throw exception(ctx, JS_TYPE_ERROR, "Value is not callable");
 
             auto scoped_func = std::make_shared<scoped_jsvalue>(ctx, JS_DupValue(ctx, func_obj));
             auto scoped_this = std::make_shared<scoped_jsvalue>(ctx, JS_DupValue(ctx, this_obj));

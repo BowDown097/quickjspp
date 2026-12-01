@@ -46,26 +46,25 @@ namespace qjs
             : m_ctx(std::exchange(other.m_ctx, nullptr)),
               m_value(other.m_value) {}
 
-        scoped_value(const scoped_value&) = delete;
-
-        ~scoped_value() noexcept
-        {
-            reset();
-        }
-
         scoped_value& operator=(scoped_value&& other) noexcept
         {
             if (this != &other)
             {
                 reset();
                 m_ctx = std::exchange(other.m_ctx, nullptr);
-                m_value = other.m_value;
+                m_value = std::move(other.m_value);
             }
 
             return *this;
         }
 
+        scoped_value(const scoped_value&) = delete;
         scoped_value& operator=(const scoped_value&) = delete;
+
+        ~scoped_value() noexcept
+        {
+            reset();
+        }
 
         T& get() & noexcept { return m_value; }
         const T& get() const& noexcept { return m_value; }
@@ -81,7 +80,7 @@ namespace qjs
             m_ctx = nullptr;
             return m_value;
         }
-    private:
+
         void reset() noexcept
         {
             if (m_ctx)
@@ -90,7 +89,7 @@ namespace qjs
                 m_ctx = nullptr;
             }
         }
-
+    private:
         JSContext* m_ctx;
         T m_value;
     };
@@ -187,27 +186,51 @@ namespace qjs
         template<typename CharT, auto Dtor, typename DtorInT = CharT>
         class jsbasic_string_view : public std::basic_string_view<CharT>
         {
+            using base_type = std::basic_string_view<CharT>;
         public:
             jsbasic_string_view(JSContext* ctx, const CharT* data, std::size_t len) noexcept
-                : std::basic_string_view<CharT>(data, len), m_ctx(ctx) {}
+                : base_type(data, len),
+                  m_ctx(ctx) {}
 
             jsbasic_string_view(JSContext* ctx, const DtorInT* data, std::size_t len) noexcept
                 requires (!std::same_as<CharT, DtorInT>)
-                : std::basic_string_view<CharT>(reinterpret_cast<const CharT*>(data), len), m_ctx(ctx) {}
+                : base_type(reinterpret_cast<const CharT*>(data), len),
+                  m_ctx(ctx) {}
 
-            // copying disabled to prevent double free
-            jsbasic_string_view(jsbasic_string_view&&) = default;
-            jsbasic_string_view& operator=(jsbasic_string_view&&) = default;
+            jsbasic_string_view(jsbasic_string_view&& other) noexcept
+                : base_type(other.data(), other.size()),
+                  m_ctx(std::exchange(other.m_ctx, nullptr)) {}
+
+            jsbasic_string_view& operator=(jsbasic_string_view&& other) noexcept
+            {
+                if (this != &other)
+                {
+                    reset();
+                    m_ctx = std::exchange(other.m_ctx, nullptr);
+                    base_type::operator=(other);
+                }
+
+                return *this;
+            }
+
             jsbasic_string_view(const jsbasic_string_view&) = delete;
             jsbasic_string_view& operator=(const jsbasic_string_view&) = delete;
 
             ~jsbasic_string_view() noexcept
             {
-                if (m_ctx)
-                    Dtor(m_ctx, reinterpret_cast<const DtorInT*>(this->data()));
+                reset();
             }
 
             operator const CharT*() const noexcept { return this->data(); }
+
+            void reset() noexcept
+            {
+                if (m_ctx)
+                {
+                    Dtor(m_ctx, reinterpret_cast<const DtorInT*>(this->data()));
+                    m_ctx = nullptr;
+                }
+            }
         private:
             JSContext* m_ctx;
         };
