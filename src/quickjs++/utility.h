@@ -123,6 +123,13 @@ namespace qjs
             std::is_member_function_pointer_v<std::remove_reference_t<F>> ||
             requires { &std::remove_reference_t<F>::operator(); };
 
+        /** Concept satisfied by range types that have a key_type and mapped_type. */
+        template<typename T>
+        concept mapped_range = std::ranges::input_range<T> && requires {
+            typename T::key_type;
+            typename T::mapped_type;
+        };
+
         /** Helper function to essentially convert between ranges. */
         template<typename C, std::ranges::input_range R, typename... Args>
         requires (!std::ranges::view<C>)

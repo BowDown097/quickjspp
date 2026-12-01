@@ -673,7 +673,7 @@ namespace qjs
 
     /** Conversion traits for unmapped containers <-> JS arrays. */
     template<std::ranges::input_range Range>
-        requires (!detail::is_specialization_of_v<std::ranges::range_value_t<Range>, std::pair>)
+        requires (!detail::mapped_range<Range>)
     struct js_traits<Range>
     {
         using value_type = std::ranges::range_value_t<Range>;
@@ -702,13 +702,11 @@ namespace qjs
     };
 
     /** Conversion traits for mapped containers <-> JS objects. */
-    template<std::ranges::input_range Range>
-        requires detail::is_specialization_of_v<std::ranges::range_value_t<Range>, std::pair>
+    template<detail::mapped_range Range>
     struct js_traits<Range>
     {
-        using value_type = std::ranges::range_value_t<Range>;
-        using key_type = std::remove_const_t<typename value_type::first_type>;
-        using mapped_type = value_type::second_type;
+        using key_type = typename Range::key_type;
+        using mapped_type = typename Range::mapped_type;
 
         static Range unwrap(JSContext* ctx, JSValueConst val)
         {
