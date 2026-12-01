@@ -430,7 +430,9 @@ namespace qjs
         template <auto V> requires std::convertible_to<decltype(V), value T::*>
         class_registrar& mark()
         {
-            js_traits<std::shared_ptr<T>>::mark_offsets.push_back(V);
+            std::vector<value T::*>& offsets = js_traits<std::shared_ptr<T>>::mark_offsets;
+            if (std::ranges::find(offsets, V) == offsets.end())
+                offsets.push_back(V);
             return *this;
         }
 
