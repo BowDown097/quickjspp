@@ -27,14 +27,35 @@ namespace qjs
         return context::get(m_ctx);
     }
 
-    std::string exception::get_message() const
+    const std::string& exception::get_message() const
     {
-        return error_message(get_value());
+        if (!m_hasMessage)
+        {
+            // QJS doesn't expose just the value, so we have to take it and then re-throw it
+            qjs::value exc = get_value();
+            m_message = error_message(exc);
+            JS_Throw(m_ctx, exc.release());
+            m_hasMessage = true;
+        }
+
+        return m_message;
     }
 
     value exception::get_value() const
     {
         return get_context().get_exception();
+    }
+
+    const char* exception::what() const noexcept
+    {
+        try
+        {
+            return get_message().c_str();
+        }
+        catch (...)
+        {
+            return "QuickJS exception";
+        }
     }
 
     std::string error_message(const qjs::value& error)

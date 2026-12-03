@@ -16,9 +16,10 @@ enum JSErrorEnum
 namespace qjs
 {
     /** Exception type.
-     *  Indicates that exception has occured in JS context.
+     *  Indicates that an exception has occured in a JS context.
+     *  Access to the exception value is not thread-safe.
      */
-    class exception
+    class exception : public std::exception
     {
     public:
         explicit exception(JSContext* ctx) noexcept : m_ctx(ctx) {}
@@ -27,13 +28,17 @@ namespace qjs
         /** Get the associated context. */
         context& get_context() const;
 
-        /** Generate a message for this exception. */
-        std::string get_message() const;
+        /** Generate a message for this exception. Does not clear the exception value. */
+        const std::string& get_message() const;
 
         /** Clears and returns the occurred exception. */
         value get_value() const;
+
+        const char* what() const noexcept override;
     private:
         JSContext* m_ctx;
+        mutable std::string m_message;
+        mutable bool m_hasMessage{};
     };
 
     std::string error_message(const qjs::value& error);
