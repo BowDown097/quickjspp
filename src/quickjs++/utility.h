@@ -269,9 +269,9 @@ namespace qjs
 
     /** Concept satisfied by any type that has a proper associated implementation of js_traits. */
     template<typename T>
-    concept has_js_traits = requires(JSContext* ctx, T val, JSValueConst jsval) {
+    concept has_js_traits = requires(JSContext* ctx, JSValueConst jsval) {
         js_traits<T>::unwrap(ctx, jsval);
-        js_traits<T>::wrap(ctx, val);
+        js_traits<T>::wrap(ctx, std::declval<T>());
     };
 
     /** Concept satisfied by any type that has a proper associated implementation of property_traits. */
