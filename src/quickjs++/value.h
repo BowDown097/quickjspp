@@ -473,13 +473,13 @@ namespace qjs
                 delete static_cast<std::decay_t<F>*>(p);
             };
 
-            JSValue then = JS_NewCClosure(ctx, closure, nullptr, finalizer, 0, 0, cbptr);
-            JSAtom atom = JS_NewAtom(ctx, "then");
-            JSValue ret = JS_Invoke(ctx, v, atom, 1, &then);
+            detail::scoped_jsvalue then(
+                ctx, JS_NewCClosure(ctx, closure, nullptr, finalizer, 0, 0, cbptr));
+            scoped_value<JSAtom, JS_FreeAtom> atom(ctx, JS_NewAtom(ctx, "then"));
+            detail::scoped_jsvalue ret(ctx, JS_Invoke(ctx, v, atom.get(), 1, &then.get()));
 
-            JS_FreeAtom(ctx, atom);
-            JS_FreeValue(ctx, ret);
-            JS_FreeValue(ctx, then);
+            if (JS_IsException(ret.get()))
+                throw exception(ctx);
         }
     };
 
