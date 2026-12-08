@@ -23,7 +23,7 @@ namespace qjs
     {
     public:
         explicit exception(JSContext* ctx) noexcept : m_ctx(ctx) {}
-        exception(JSContext* ctx, JSErrorEnum error, const char* fmt, ...);
+        exception(JSContext* ctx, JSErrorEnum error, const char* fmt, ...) noexcept;
 
         /** Get the associated context. */
         context& get_context() const;
@@ -42,4 +42,6 @@ namespace qjs
     };
 
     std::string error_message(const qjs::value& error);
+    JSValue make_error(JSContext* ctx, JSErrorEnum error, const char* fmt, ...) noexcept;
+    JSValue make_error(JSContext* ctx, JSErrorEnum error, const char* fmt, va_list ap) noexcept;
 }

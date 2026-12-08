@@ -4,21 +4,12 @@
 
 namespace qjs
 {
-    exception::exception(JSContext* ctx, JSErrorEnum error, const char* fmt, ...) : m_ctx(ctx)
+    exception::exception(JSContext* ctx, JSErrorEnum error, const char* fmt, ...) noexcept
+        : m_ctx(ctx)
     {
         va_list args;
         va_start(args, fmt);
-
-        switch (error)
-        {
-        case JS_INTERNAL_ERROR: JS_ThrowInternalErrorV(ctx, fmt, args); break;
-        case JS_PLAIN_ERROR: JS_ThrowPlainErrorV(ctx, fmt, args); break;
-        case JS_RANGE_ERROR: JS_ThrowRangeErrorV(ctx, fmt, args); break;
-        case JS_REFERENCE_ERROR: JS_ThrowReferenceErrorV(ctx, fmt, args); break;
-        case JS_SYNTAX_ERROR: JS_ThrowSyntaxErrorV(ctx, fmt, args); break;
-        case JS_TYPE_ERROR: JS_ThrowTypeErrorV(ctx, fmt, args); break;
-        }
-
+        JS_Throw(ctx, make_error(ctx, error, fmt, args));
         va_end(args);
     }
 
@@ -81,5 +72,28 @@ namespace qjs
         }
 
         return result;
+    }
+
+    JSValue make_error(JSContext* ctx, JSErrorEnum error, const char* fmt, ...) noexcept
+    {
+        va_list args;
+        va_start(args, fmt);
+        JSValue result = make_error(ctx, error, fmt, args);
+        va_end(args);
+        return result;
+    }
+
+    JSValue make_error(JSContext* ctx, JSErrorEnum error, const char* fmt, va_list ap) noexcept
+    {
+        switch (error)
+        {
+        case JS_INTERNAL_ERROR: return JS_NewInternalErrorV(ctx, fmt, ap); break;
+        case JS_PLAIN_ERROR: return JS_NewPlainErrorV(ctx, fmt, ap); break;
+        case JS_RANGE_ERROR: return JS_NewRangeErrorV(ctx, fmt, ap); break;
+        case JS_REFERENCE_ERROR: return JS_NewReferenceErrorV(ctx, fmt, ap); break;
+        case JS_SYNTAX_ERROR: return JS_NewSyntaxErrorV(ctx, fmt, ap); break;
+        case JS_TYPE_ERROR: return JS_NewTypeErrorV(ctx, fmt, ap); break;
+        default: return JS_UNINITIALIZED;
+        }
     }
 }
