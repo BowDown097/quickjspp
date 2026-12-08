@@ -148,7 +148,7 @@ namespace qjs
         static JSValue wrap(JSContext * ctx, T value) = delete;
     };
 
-    /** Conversion traits for JSValue (identity). */
+    /** Conversion traits for JSValue. */
     template<>
     struct js_traits<JSValue>
     {
@@ -163,12 +163,20 @@ namespace qjs
         }
     };
 
-    /** Conversion traits for Value. */
+    /** Conversion traits for value. */
     template<>
     struct js_traits<value>
     {
         static value unwrap(JSContext* ctx, JSValueConst val);
         static JSValue wrap(JSContext* ctx, value val) noexcept;
+    };
+
+    /** Conversion traits for promise. */
+    template<>
+    struct js_traits<promise>
+    {
+        static promise unwrap(JSContext* ctx, JSValueConst val);
+        static JSValue wrap(JSContext* ctx, promise val) noexcept;
     };
 
     /** Conversion traits for boolean. */

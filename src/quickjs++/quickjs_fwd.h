@@ -27,6 +27,7 @@ namespace qjs
 {
 class context;
 class module;
+class promise;
 class runtime;
 class value;
 

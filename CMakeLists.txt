@@ -23,6 +23,7 @@ target_sources(quickjs++
             src/quickjs++/function_wrapping.h
             src/quickjs++/js_traits.h
             src/quickjs++/quickjs_fwd.h
+            src/quickjs++/promise.h
             src/quickjs++/property_traits.h
             src/quickjs++/runtime.h
             src/quickjs++/utility.h
