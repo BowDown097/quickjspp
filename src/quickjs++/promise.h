@@ -10,14 +10,14 @@ namespace qjs
         explicit promise(JSContext* ctx)
             : promise(ctx, create_container(ctx)) {}
 
-        template<typename T> requires has_js_traits<std::remove_cvref_t<T>>
+        template<has_js_traits T>
         void resolve(T&& val) const
         {
             value wrapped(m_ctx, std::forward<T>(val));
             JS_Call(m_ctx, m_resolve.v, JS_UNDEFINED, 1, &wrapped.v);
         }
 
-        template<typename T> requires has_js_traits<std::remove_cvref_t<T>>
+        template<has_js_traits T>
         void reject(T&& val) const
         {
             value wrapped(m_ctx, std::forward<T>(val));

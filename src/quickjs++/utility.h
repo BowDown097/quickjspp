@@ -29,7 +29,7 @@ namespace qjs
     /** The return type of js_traits<T>::unwrap. Note that this type is not necessarily the same as T. */
     template<typename T>
     using unwrap_result_t = decltype(
-        js_traits<T>::unwrap(std::declval<JSContext*>(), std::declval<JSValueConst>())
+        js_traits<std::decay_t<T>>::unwrap(std::declval<JSContext*>(), std::declval<JSValueConst>())
     );
 
     template<typename T>
@@ -273,15 +273,17 @@ namespace qjs
 
     /** Concept satisfied by any type that has a proper associated implementation of js_traits. */
     template<typename T>
-    concept has_js_traits = requires(JSContext* ctx, JSValueConst jsval) {
-        js_traits<T>::unwrap(ctx, jsval);
-        js_traits<T>::wrap(ctx, std::declval<T>());
+    concept has_js_traits = requires(JSContext* ctx) {
+        { js_traits<std::decay_t<T>>::unwrap(ctx, std::declval<JSValueConst>()) };
+        { js_traits<std::decay_t<T>>::wrap(ctx, std::declval<T>()) } -> std::same_as<JSValue>;
     };
 
     /** Concept satisfied by any type that has a proper associated implementation of property_traits. */
     template<typename T>
-    concept has_property_traits = requires(JSContext* ctx, JSValue this_obj, T val, JSValue jsval) {
-        { property_traits<T>::get(ctx, this_obj, val) } -> std::same_as<JSValue>;
-        { property_traits<T>::set(ctx, this_obj, val, jsval) } -> std::same_as<void>;
+    concept has_property_traits = requires(JSContext* ctx, JSValue this_obj) {
+        { property_traits<std::decay_t<T>>::get(ctx, this_obj, std::declval<T>()) }
+            -> std::same_as<JSValue>;
+        { property_traits<std::decay_t<T>>::set(ctx, this_obj, std::declval<T>(), std::declval<JSValue>()) }
+            -> std::same_as<void>;
     };
 }

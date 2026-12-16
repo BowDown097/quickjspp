@@ -18,15 +18,19 @@ namespace qjs
 
             /** Conversion helper function. */
             template<typename T>
-            T as() const { return unwrap_free<T>(ctx, property_traits<Key>::get(ctx, this_obj, key)); }
+            T as() const
+            {
+                return unwrap_free<T>(
+                    ctx, property_traits<std::decay_t<Key>>::get(ctx, this_obj, key));
+            }
 
             /** Implicit converion to value. */
             operator value() const; // defined later due to ::value being incomplete at this point
 
-            template<typename T> requires has_js_traits<std::decay_t<T>>
+            template<has_js_traits T>
             property_proxy& operator=(T&& val)
             {
-                property_traits<Key>::set(ctx, this_obj, key,
+                property_traits<std::decay_t<Key>>::set(ctx, this_obj, key,
                     js_traits<std::decay_t<T>>::wrap(ctx, std::forward<T>(val)));
                 return *this;
             }
@@ -34,7 +38,8 @@ namespace qjs
             // ensure C strings are decayed with overload
             property_proxy& operator=(const char* s)
             {
-                property_traits<Key>::set(ctx, this_obj, key, js_traits<const char*>::wrap(ctx, s));
+                property_traits<std::decay_t<Key>>::set(
+                    ctx, this_obj, key, js_traits<const char*>::wrap(ctx, s));
                 return *this;
             }
 
@@ -129,8 +134,7 @@ namespace qjs
         value() : ctx(nullptr), v(JS_UNDEFINED) {}
 
         /** Creates a JS value converted from a C++ object. context::new_value is preferred. */
-        template<typename T>
-            requires (!std::same_as<T, JSValue> && has_js_traits<std::decay_t<T>>)
+        template<has_js_traits T> requires (!std::same_as<std::decay_t<T>, JSValue>)
         value(JSContext* ctx, T&& val)
             : ctx(ctx), v(js_traits<std::decay_t<T>>::wrap(ctx, std::forward<T>(val)))
         {
@@ -192,7 +196,7 @@ namespace qjs
          *  @tparam T Type to convert to.
          *  @return Type returned by js_traits<std::decay_t<T>>::unwrap that should be implicitly convertible to T.
          */
-        template<typename T> requires has_js_traits<std::decay_t<T>>
+        template<has_js_traits T>
         auto as() const { return js_traits<std::decay_t<T>>::unwrap(ctx, v); }
 
         JSValue release() noexcept
@@ -205,7 +209,7 @@ namespace qjs
         operator JSValue()&& noexcept { return release(); }
 
         /** Access JS properties. Returns proxy type which is implicitly convertible to this type. */
-        template<typename Key> requires has_property_traits<std::decay_t<Key>>
+        template<has_property_traits Key>
         detail::property_proxy<Key> operator[](Key key) const
         {
             assert(ctx && "Trying to access properties of value with no context");
@@ -213,18 +217,18 @@ namespace qjs
         }
 
         /**
-         * @return An std::optional containing the unwrapped value of the property
-         *         with the specified key, or std::nullopt if this value is nullish,
+         * @return A std::optional containing the unwrapped value of the property
+         *         identified by the given key, or std::nullopt if this value is nullish,
          *         has no context, or the property is undefined.
          */
-        template<typename T, typename Key> requires has_property_traits<std::decay_t<Key>>
+        template<typename T, has_property_traits Key>
         std::optional<unwrap_result_t<T>> lookup(Key key) const
         {
-            if (!ctx || JS_IsUndefined(v) || JS_IsNull(v))
+            if (!ctx || JS_IsNull(v) || JS_IsUndefined(v))
                 return std::nullopt;
 
-            JSValue property = property_traits<Key>::get(ctx, v, key);
-            if (JS_IsUndefined(property) || JS_IsNull(property))
+            JSValue property = property_traits<std::decay_t<Key>>::get(ctx, v, key);
+            if (JS_IsNull(property) || JS_IsUndefined(property))
                 return std::nullopt;
 
             return detail::unwrap_free<T>(ctx, property);
@@ -484,7 +488,7 @@ namespace qjs
                     if constexpr (std::is_void_v<R>)
                         (std::move(*cb))();
                     else
-                        (std::move(*cb))(js_traits<std::remove_cvref_t<R>>::unwrap(ctx, argv[0]));
+                        (std::move(*cb))(js_traits<std::decay_t<R>>::unwrap(ctx, argv[0]));
                 }
                 return JS_NULL;
             };

@@ -137,8 +137,6 @@ namespace qjs
 
         /** Create an object of C++ type T given a context and value.
          *  This function is intentionally not implemented. User should implement this function for their own type.
-         *  @param val This value is passed as JSValueConst, so it should be freed by the caller.
-         *  @throws exception
          */
         static T unwrap(JSContext* ctx, JSValueConst val) = delete;
 
@@ -146,7 +144,7 @@ namespace qjs
          *  This function is intentionally not implemented. User should implement this function for their own type.
          *  @return JSValue which should be freed by the caller, or JS_EXCEPTION in case of error.
          */
-        static JSValue wrap(JSContext * ctx, T value) = delete;
+        static JSValue wrap(JSContext* ctx, T val) = delete;
     };
 
     /** Conversion traits for JSValue. */
@@ -158,7 +156,7 @@ namespace qjs
             return JS_DupValue(ctx, val);
         }
 
-        static JSValue wrap(JSContext* ctx, JSValue&& val) noexcept
+        static JSValue wrap([[maybe_unused]] JSContext* ctx, JSValue&& val) noexcept
         {
             return val;
         }
@@ -455,17 +453,16 @@ namespace qjs
     template<typename T>
     struct js_traits<std::optional<T>>
     {
-        static auto unwrap(JSContext* ctx, JSValueConst val) noexcept
-            -> std::optional<decltype(js_traits<std::decay_t<T>>::unwrap(ctx, val))>
+        static std::optional<unwrap_result_t<T>> unwrap(JSContext* ctx, JSValueConst val) noexcept
         {
-            if (JS_IsNull(val))
+            if (JS_IsNull(val) || JS_IsUndefined(val))
                 return std::nullopt;
             return js_traits<std::decay_t<T>>::unwrap(ctx, val);
         }
 
         static JSValue wrap(JSContext* ctx, const std::optional<T>& val) noexcept
         {
-            if (val)
+            if (val.has_value())
                 return js_traits<std::decay_t<T>>::wrap(ctx, val.value());
             return JS_NULL;
         }
@@ -508,8 +505,8 @@ namespace qjs
 
         static JSValue wrap(JSContext* ctx, std::variant<Ts...> val) noexcept
         {
-            return std::visit([ctx](auto&& val) {
-                return js_traits<std::decay_t<decltype(val)>>::wrap(ctx, val);
+            return std::visit([ctx]<typename T>(T&& val) {
+                return js_traits<std::decay_t<T>>::wrap(ctx, std::forward<T>(val));
             }, std::move(val));
         }
     private:
@@ -568,7 +565,7 @@ namespace qjs
         static std::optional<std::variant<Ts...>> unwrap_impl(JSContext* ctx, JSValueConst val)
         {
             if constexpr (Trait<U>::value)
-                return js_traits<U>::unwrap(ctx, val);
+                return js_traits<std::decay_t<U>>::unwrap(ctx, val);
             else if constexpr (sizeof...(Us) > 0)
                 return unwrap_impl<Trait, Us...>(ctx, val);
             else
@@ -579,12 +576,13 @@ namespace qjs
         template<typename U, typename... Us>
         static std::optional<std::variant<Ts...>> unwrap_obj(JSContext* ctx, JSValueConst val, JSClassID class_id)
         {
-            if constexpr (detail::is_specialization_of_v<U, std::shared_ptr>)
+            using dec = std::decay_t<U>;
+            if constexpr (detail::is_specialization_of_v<dec, std::shared_ptr>)
             {
-                if (class_id == js_traits<U>::qjs_class_id)
-                    return js_traits<U>::unwrap(ctx, val);
+                if (class_id == js_traits<dec>::qjs_class_id)
+                    return js_traits<dec>::unwrap(ctx, val);
             }
-            else if constexpr (detail::is_specialization_of_v<U, std::variant>)
+            else if constexpr (detail::is_specialization_of_v<dec, std::variant>)
             {
                 if (auto opt = js_traits<std::optional<U>>::unwrap(ctx, val))
                     return opt.value();
@@ -608,9 +606,9 @@ namespace qjs
                 }
 
                 if (ok)
-                    return js_traits<U>::unwrap(ctx, val);
+                    return js_traits<dec>::unwrap(ctx, val);
             }
-            else if constexpr (detail::is_specialization_of_v<U, std::pair>)
+            else if constexpr (detail::is_specialization_of_v<dec, std::pair>)
             {
                 if (JS_IsArray(val))
                 {
@@ -627,8 +625,8 @@ namespace qjs
             }
             else if constexpr (std::is_class_v<U> && has_js_traits<U>)
             {
-                if (is_compatible_obj<U>(ctx, val, class_id))
-                    return js_traits<U>::unwrap(ctx, val);
+                if (is_compatible_obj<dec>(ctx, val, class_id))
+                    return js_traits<dec>::unwrap(ctx, val);
             }
 
             if constexpr (sizeof...(Us) > 0)
@@ -705,7 +703,7 @@ namespace qjs
         {
             JSValue result = JS_NewArray(ctx);
             for (int64_t i = 0; i < std::ranges::size(val); ++i)
-                JS_SetPropertyInt64(ctx, result, i, js_traits<value_type>::wrap(ctx, val[i]));
+                JS_SetPropertyInt64(ctx, result, i, js_traits<std::decay_t<value_type>>::wrap(ctx, val[i]));
             return result;
         }
     };
@@ -729,7 +727,7 @@ namespace qjs
 
             for (auto it = std::ranges::begin(val); it != std::ranges::end(val); ++it)
             {
-                JSValue wrapped = js_traits<mapped_type>::wrap(ctx, it->second);
+                JSValue wrapped = js_traits<std::decay_t<mapped_type>>::wrap(ctx, it->second);
                 property_traits<key_type>::set(ctx, result, it->first, wrapped);
             }
 

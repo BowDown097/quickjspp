@@ -13,6 +13,20 @@ namespace qjs
     {
         property_traits() = delete;
         property_traits(const property_traits&) = delete;
+
+        /** Get the property identified by the given key from a JavaScript object.
+         *  This function is intentionally not implemented. User should implement this function for their own type.
+         *  @param this_obj The object from which to retrieve the property.
+         *  @return JSValue which should be freed by the caller, or JS_EXCEPTION in case of error.
+         */
+        static JSValue get(JSContext* ctx, JSValueConst this_obj, Key key) = delete;
+
+        /** Set the property identified by the given key on JavaScript object.
+         *  This function is intentionally not implemented. User should implement this function for their own type.
+         *  @param this_obj The object on which to set the property.
+         *  @param val The value to assign to the property. Ownership is transferred to the function.
+         */
+        static void set(JSContext* ctx, JSValueConst this_obj, Key key, JSValue val) = delete;
     };
 
     template<std::convertible_to<std::string_view> String>
