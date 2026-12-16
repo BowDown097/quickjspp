@@ -51,7 +51,8 @@ namespace qjs
         }
 
         template<typename R, typename... Args>
-        static auto unwrap_function(JSContext* ctx, JSValue func_obj, JSValue this_obj)
+        static auto unwrap_function(
+            JSContext* ctx, JSValue func_obj, JSValue this_obj = JS_UNDEFINED)
         {
             if (!JS_IsFunction(ctx, func_obj))
                 throw exception(ctx, JS_TYPE_ERROR, "Value is not callable");
@@ -368,7 +369,7 @@ namespace qjs
                 throw exception(ctx);
 
             if (!std::in_range<Integer>(result))
-                throw exception(ctx, JS_RANGE_ERROR, "Could not unrap integer into %s", qjs_nameof<Integer>());
+                throw exception(ctx, JS_RANGE_ERROR, "Could not unwrap integer into %s", qjs_nameof<Integer>());
 
             return static_cast<Integer>(result);
         }
@@ -762,7 +763,7 @@ namespace qjs
         {
             if (JS_IsNull(val) || JS_IsUndefined(val))
                 return {};
-            return detail::unwrap_function<R, Args...>(ctx, val, JS_UNDEFINED);
+            return detail::unwrap_function<R, Args...>(ctx, val);
         }
 
         template<typename Functor> requires std::is_invocable_r_v<R, Functor, Args...>
