@@ -26,6 +26,12 @@ template<typename T>
 
 namespace qjs
 {
+    /** The return type of js_traits<T>::unwrap. Note that this type is not necessarily the same as T. */
+    template<typename T>
+    using unwrap_result_t = decltype(
+        js_traits<T>::unwrap(std::declval<JSContext*>(), std::declval<JSValueConst>())
+    );
+
     template<typename T>
     struct rest : std::vector<T>
     {
@@ -176,7 +182,7 @@ namespace qjs
 
         /** Helper function to convert and then free JSValue. */
         template<typename T>
-        auto unwrap_free(JSContext* ctx, JSValue val)
+        unwrap_result_t<T> unwrap_free(JSContext* ctx, JSValue val)
         {
             scoped_jsvalue _val(ctx, val);
             return js_traits<std::decay_t<T>>::unwrap(ctx, val);

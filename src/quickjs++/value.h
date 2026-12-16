@@ -126,6 +126,8 @@ namespace qjs
         JSContext* ctx;
         JSValue v;
 
+        value() : ctx(nullptr), v(JS_UNDEFINED) {}
+
         /** Creates a JS value converted from a C++ object. context::new_value is preferred. */
         template<typename T>
             requires (!std::same_as<T, JSValue> && has_js_traits<std::decay_t<T>>)
@@ -210,6 +212,24 @@ namespace qjs
             return { ctx, std::move(key), JS_DupValue(ctx, v) };
         }
 
+        /**
+         * @return An std::optional containing the unwrapped value of the property
+         *         with the specified key, or std::nullopt if this value is nullish,
+         *         has no context, or the property is undefined.
+         */
+        template<typename T, typename Key> requires has_property_traits<std::decay_t<Key>>
+        std::optional<unwrap_result_t<T>> lookup(Key key) const
+        {
+            if (!ctx || JS_IsUndefined(v) || JS_IsNull(v))
+                return std::nullopt;
+
+            JSValue property = property_traits<Key>::get(ctx, v, key);
+            if (JS_IsUndefined(property) || JS_IsNull(property))
+                return std::nullopt;
+
+            return detail::unwrap_free<T>(ctx, property);
+        }
+
         template<typename Key, typename Value>
         std::unordered_map<Key, Value> properties() const
         {
@@ -282,7 +302,7 @@ namespace qjs
             }
         }
 
-        std::string to_json(const value& replacer = value(JS_UNDEFINED), const value& space = value(JS_UNDEFINED)) const
+        std::string to_json(const value& replacer = {}, const value& space = {}) const
         {
             assert(ctx);
             assert(!replacer.ctx || ctx == replacer.ctx);
