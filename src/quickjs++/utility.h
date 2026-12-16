@@ -176,7 +176,7 @@ namespace qjs
 
         /** Helper function to convert and then free JSValue. */
         template<typename T>
-        T unwrap_free(JSContext* ctx, JSValue val)
+        auto unwrap_free(JSContext* ctx, JSValue val)
         {
             scoped_jsvalue _val(ctx, val);
             return js_traits<std::decay_t<T>>::unwrap(ctx, val);
@@ -220,8 +220,6 @@ namespace qjs
             {
                 reset();
             }
-
-            operator const CharT*() const noexcept { return this->data(); }
 
             void reset() noexcept
             {
