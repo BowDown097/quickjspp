@@ -479,36 +479,40 @@ namespace qjs
     {
         static std::variant<Ts...> unwrap(JSContext* ctx, JSValueConst val)
         {
-            const auto tag = JS_VALUE_GET_TAG(val);
-            switch (tag)
+            if constexpr ((std::is_same_v<std::monostate, Ts> || ...))
+                if (JS_IsNull(val) || JS_IsUndefined(val))
+                    return std::monostate{};
+
+            std::optional<std::variant<Ts...>> result;
+            if (JS_IsString(val))
+                result = unwrap_match<is_string_like>(ctx, val);
+            else if (JS_VALUE_GET_TAG(val) == JS_TAG_INT)
+                result = unwrap_match<is_integer>(ctx, val);
+            else if (JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(val)))
+                result = unwrap_match<std::is_floating_point>(ctx, val);
+            else if (JS_IsBool(val))
+                result = unwrap_match<is_bool>(ctx, val);
+            else if (JS_IsFunction(ctx, val))
+                result = unwrap_match<is_std_function>(ctx, val);
+            else if (JS_IsArray(val))
+                result = unwrap_array(ctx, val);
+            else if (JS_IsObject(val))
             {
-            case JS_TAG_STRING:
-                return unwrap_priority<is_string>(ctx, val);
-            case JS_TAG_FUNCTION_BYTECODE:
-                return unwrap_priority<std::is_function>(ctx, val);
-            case JS_TAG_OBJECT:
-                if (auto result = unwrap_obj<Ts...>(ctx, val, JS_GetClassID(val)))
-                    return result.value();
-                if (auto result = unwrap_tagged(ctx, val))
-                    return result.value();
-                throw exception(ctx, JS_TYPE_ERROR,
-                    "Expected type %s, got object with classid %u",
-                    qjs_nameof<std::variant<Ts...>>(), JS_GetClassID(val));
-            case JS_TAG_INT:
-            case JS_TAG_BIG_INT:
-                return unwrap_priority<std::is_arithmetic>(ctx, val);
-            case JS_TAG_BOOL:
-                return unwrap_priority<is_boolean, std::is_arithmetic>(ctx, val);
+                result = unwrap_obj(ctx, val);
+                if (!result)
+                    result = unwrap_tagged(ctx, val);
             }
 
-            if (tag >= JS_TAG_FLOAT64) // any larger tag is FLOAT64 if JS_NAN_BOXING
-                return unwrap_priority<std::is_floating_point>(ctx, val);
+            if (result)
+                return std::move(*result);
 
             throw exception(ctx, JS_TYPE_ERROR,
-                "Expected type %s, got tag %d", qjs_nameof<std::variant<Ts...>>(), tag);
+                "Expected value satisfying %s, got value with tag %d",
+                qjs_nameof<std::variant<Ts...>>(),
+                JS_VALUE_GET_TAG(val));
         }
 
-        static JSValue wrap(JSContext* ctx, std::variant<Ts...> val) noexcept
+        static JSValue wrap(JSContext* ctx, std::variant<Ts...> val)
         {
             return std::visit([ctx]<typename T>(T&& val) {
                 return js_traits<std::decay_t<T>>::wrap(ctx, std::forward<T>(val));
@@ -516,170 +520,115 @@ namespace qjs
         }
     private:
         template<typename T>
-        using is_boolean = std::is_same<std::decay_t<T>, bool>;
-
+        using is_bool = std::is_same<T, bool>;
         template<typename T>
-        using is_string = std::is_convertible<std::decay_t<T>, std::string_view>;
-
+        using is_integer = std::conjunction<std::is_integral<T>, std::negation<is_bool<T>>>;
         template<typename T>
-        static bool is_compatible_obj(JSContext* ctx, JSValueConst val, JSClassID class_id) noexcept
-        {
-            if constexpr (detail::is_specialization_of_v<T, std::shared_ptr>)
-            {
-                return class_id == js_traits<T>::qjs_class_id;
-            }
-            else if constexpr (std::is_class_v<T>)
-            {
-                using shared_traits = js_traits<std::shared_ptr<T>>;
-                return shared_traits::is_registered() && class_id == shared_traits::qjs_class_id;
-            }
-            else
-            {
-                return false;
-            }
-        }
-
+        using is_std_function = detail::is_specialization_of<T, std::function>;
         template<typename T>
-        static bool is_compatible(JSContext* ctx, JSValueConst val) noexcept
-        {
-            const auto tag = JS_VALUE_GET_TAG(val);
-            switch (tag)
-            {
-            case JS_TAG_STRING:
-                return is_string<T>::value;
-            case JS_TAG_FUNCTION_BYTECODE:
-                return std::is_function_v<T>;
-            case JS_TAG_OBJECT:
-                return JS_IsArray(val)
-                    ? std::ranges::input_range<T> || detail::is_specialization_of_v<T, std::pair>
-                    : is_compatible_obj<T>(ctx, val, JS_GetClassID(val));
-            case JS_TAG_INT:
-            case JS_TAG_BIG_INT:
-                return std::is_arithmetic_v<T>;
-            case JS_TAG_BOOL:
-                return is_boolean<T>::value || std::is_arithmetic_v<T>;
-            }
+        using is_string_like = std::disjunction<
+            std::is_convertible<T, std::string_view>,
+            std::is_convertible<T, std::u16string_view>>;
+        template<typename T>
+        using is_wrapping_array = std::disjunction<
+            std::bool_constant<std::ranges::input_range<T>>,
+            detail::is_specialization_of<T, std::pair>,
+            detail::is_specialization_of<T, std::tuple>>;
 
-            if (tag >= JS_TAG_FLOAT64) // any larger tag is FLOAT64 if JS_NAN_BOXING
-                return std::is_floating_point_v<T>;
-            return false;
-        }
-
-        /** Attempt to match common types (integral, floating point, string, etc.) */
-        template<template<typename> typename Trait, typename U, typename... Us>
-        static std::optional<std::variant<Ts...>> unwrap_impl(JSContext* ctx, JSValueConst val)
+        /** Unwrap the first type in the variant that can be created from the given array value. */
+        template<size_t I = 0>
+        static std::optional<std::variant<Ts...>> unwrap_array(JSContext* ctx, JSValueConst val)
         {
-            if constexpr (Trait<U>::value)
-                return js_traits<std::decay_t<U>>::unwrap(ctx, val);
-            else if constexpr (sizeof...(Us) > 0)
-                return unwrap_impl<Trait, Us...>(ctx, val);
+            using T = std::decay_t<std::variant_alternative_t<I, std::variant<Ts...>>>;
+
+            if constexpr (is_wrapping_array<T>::value)
+                if (auto opt = js_traits<std::optional<T>>::unwrap(ctx, val))
+                    return std::variant<Ts...>(std::in_place_index<I>, std::move(*opt));
+
+            if constexpr (I + 1 < sizeof...(Ts))
+                return unwrap_array<I + 1>(ctx, val);
             else
                 return std::nullopt;
         }
 
-        /** Attempt to match class ID with type */
-        template<typename U, typename... Us>
-        static std::optional<std::variant<Ts...>> unwrap_obj(JSContext* ctx, JSValueConst val, JSClassID class_id)
+        /** Unwrap the first type in the variant matching the type trait, if any. */
+        template<template<typename> typename Trait, size_t I = 0>
+        static std::optional<std::variant<Ts...>> unwrap_match(JSContext* ctx, JSValueConst val)
         {
-            using dec = std::decay_t<U>;
-            if constexpr (detail::is_specialization_of_v<dec, std::shared_ptr>)
-            {
-                if (class_id == js_traits<dec>::qjs_class_id)
-                    return js_traits<dec>::unwrap(ctx, val);
-            }
-            else if constexpr (detail::is_specialization_of_v<dec, std::variant>)
-            {
-                if (auto opt = js_traits<std::optional<U>>::unwrap(ctx, val))
-                    return opt.value();
-            }
-            else if constexpr (std::ranges::input_range<U>)
-            {
-                bool ok{};
-                using Value = std::ranges::range_value_t<U>;
-
-                if constexpr (detail::is_specialization_of_v<Value, std::pair>)
-                {
-                    // Not a "proper reading" here, unlike in the other block.
-                    // Doing so would require getting object properties, which is way too slow.
-                    ok = JS_IsObject(val);
-                }
-                else if (JS_IsArray(val))
-                {
-                    JSValue first = JS_GetPropertyUint32(ctx, val, 0);
-                    ok = is_compatible<std::decay_t<Value>>(ctx, first);
-                    JS_FreeValue(ctx, first);
-                }
-
-                if (ok)
-                    return js_traits<dec>::unwrap(ctx, val);
-            }
-            else if constexpr (detail::is_specialization_of_v<dec, std::pair>)
-            {
-                if (JS_IsArray(val))
-                {
-                    JSValue first = JS_GetPropertyUint32(ctx, val, 0);
-                    JSValue second = JS_GetPropertyUint32(ctx, val, 1);
-                    bool ok =
-                        is_compatible<std::decay_t<typename U::first_type>>(ctx, first) &&
-                        is_compatible<std::decay_t<typename U::second_type>>(ctx, second);
-                    JS_FreeValue(ctx, first);
-                    JS_FreeValue(ctx, second);
-                    if (ok)
-                        return js_traits<U>::unwrap(ctx, val);
-                }
-            }
-            else if constexpr (std::is_class_v<U> && has_js_traits<U>)
-            {
-                if (is_compatible_obj<dec>(ctx, val, class_id))
-                    return js_traits<dec>::unwrap(ctx, val);
-            }
-
-            if constexpr (sizeof...(Us) > 0)
-                return unwrap_obj<Us...>(ctx, val, class_id);
+            using T = std::decay_t<std::variant_alternative_t<I, std::variant<Ts...>>>;
+            if constexpr (Trait<T>::value)
+                return std::variant<Ts...>(std::in_place_index<I>, js_traits<T>::unwrap(ctx, val));
+            else if constexpr (I + 1 < sizeof...(Ts))
+                return unwrap_match<Trait, I + 1>(ctx, val);
             else
                 return std::nullopt;
         }
 
-        /** Attempt to cast to types satisfying traits, ordered in terms of priority */
-        template<template<typename> typename Trait, template<typename> typename... Traits>
-        static std::variant<Ts...> unwrap_priority(JSContext* ctx, JSValueConst val)
+        /**
+         * Unwrap the first type in the variant passing one of the following cases, if any:
+         * - If a variant itself, try unwrapping.
+         * - Otherwise, match val's class ID with the type's registered class ID.
+         */
+        template<size_t I = 0>
+        static std::optional<std::variant<Ts...>> unwrap_obj(JSContext* ctx, JSValueConst val)
         {
-            if (auto result = unwrap_impl<Trait, Ts...>(ctx, val))
-                return result.value();
+            using T = std::decay_t<std::variant_alternative_t<I, std::variant<Ts...>>>;
 
-            if constexpr (sizeof...(Traits) > 0)
-                return unwrap_priority<Traits...>(ctx, val);
+            if constexpr (detail::is_specialization_of_v<T, std::variant>)
+            {
+                if (auto opt = js_traits<std::optional<T>>::unwrap(ctx, val))
+                    return std::variant<Ts...>(std::in_place_index<I>, std::move(*opt));
+            }
+            else if constexpr (std::is_class_v<T> && has_js_traits<T>)
+            {
+                if (JS_GetClassID(val) == std::conditional_t<
+                        detail::is_specialization_of_v<T, std::shared_ptr>,
+                        js_traits<T>,
+                        js_traits<std::shared_ptr<T>>
+                    >::qjs_class_id)
+                {
+                    return std::variant<Ts...>(std::in_place_index<I>, js_traits<T>::unwrap(ctx, val));
+                }
+            }
+
+            if constexpr (I + 1 < sizeof...(Ts))
+                return unwrap_obj<I + 1>(ctx, val);
             else
-                throw exception(ctx, JS_TYPE_ERROR, "Expected type %s", qjs_nameof<std::variant<Ts...>>());
+                return std::nullopt;
         }
 
+        /** Unwrap the first type in the variant whose name matches the name given
+         *  by the '$type' property in val, if present.
+         */
         static std::optional<std::variant<Ts...>> unwrap_tagged(JSContext* ctx, JSValueConst val)
         {
-            using unwrap_fn_t = std::variant<Ts...>(*)(JSContext*, JSValueConst);
-            static constexpr std::array entries = {
-                std::make_pair(
-                    qjs_nameof<Ts>(),
-                    unwrap_fn_t([](JSContext* ctx, JSValueConst val) -> std::variant<Ts...> {
-                        return js_traits<std::decay_t<Ts>>::unwrap(ctx, val);
-                    })
-                )...
-            };
-
             detail::scoped_jsvalue typeVal(ctx, JS_GetPropertyStr(ctx, val, "$type"));
+            if (JS_IsException(typeVal.get()))
+                throw exception(ctx);
             if (!JS_IsString(typeVal.get()))
                 return std::nullopt;
 
             scoped_value<const char*, JS_FreeCString> typeName(ctx, JS_ToCString(ctx, typeVal.get()));
-            if (!typeName || typeName.get()[0] == '\0')
+            if (!typeName)
+                throw exception(ctx);
+            if (typeName.get()[0] == '\0')
                 return std::nullopt;
 
-            for (const auto& [name, unwrapper] : entries)
-                if (strcmp(name, typeName.get()) == 0)
-                    return unwrapper(ctx, val);
+            return unwrap_tagged_impl(ctx, val, typeName.get());
+        }
 
-            throw exception(ctx, JS_TYPE_ERROR,
-                "Tagged type '%s' given, but was not found in %s",
-                typeName.get(), qjs_nameof<std::variant<Ts...>>());
+        template<size_t I = 0>
+        static std::variant<Ts...> unwrap_tagged_impl(JSContext* ctx, JSValueConst val, const char* typeName)
+        {
+            using T = std::decay_t<std::variant_alternative_t<I, std::variant<Ts...>>>;
+            if (strcmp(qjs_nameof<T>(), typeName) == 0)
+                return std::variant<Ts...>(std::in_place_index<I>, js_traits<T>::unwrap(ctx, val));
+            else if constexpr (I + 1 < sizeof...(Ts))
+                return unwrap_tagged_impl<I + 1>(ctx, val, typeName);
+            else
+                throw exception(ctx, JS_TYPE_ERROR,
+                    "Tagged type '%s' given, but not found in %s",
+                    typeName, qjs_nameof<std::variant<Ts...>>());
         }
     };
 
