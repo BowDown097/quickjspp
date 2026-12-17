@@ -126,6 +126,11 @@ namespace qjs
                 return JS_EXCEPTION;
             }
         }
+
+        template<typename From, typename To>
+        inline constexpr bool needs_range_check =
+            std::numeric_limits<To>::lowest() > std::numeric_limits<From>::lowest() ||
+            std::numeric_limits<To>::max() < std::numeric_limits<From>::max();
     }
 
     /** JavaScript conversion traits. Describes how to convert type T to/from JSValue. */
@@ -333,20 +338,32 @@ namespace qjs
     /** Conversion traits for integers.
      *  Will be disabled for uint64_t if JS_NAN_BOXING is enabled, since JSValue becomes aliased to it.
      */
-    template<std::integral Integer> requires (sizeof(Integer) <= sizeof(int64_t))
+    template<std::integral Integer> requires (
+        !std::same_as<Integer, bool>
 #if defined(JS_NAN_BOXING) && JS_NAN_BOXING
-        && (!std::same_as<Integer, uint64_t>)
+        && !std::same_as<Integer, uint64_t>
 #endif
+    )
     struct js_traits<Integer>
     {
         static Integer unwrap(JSContext* ctx, JSValueConst val)
         {
-            if constexpr (sizeof(Integer) > sizeof(int32_t))
-                return unwrap_integer<JS_ToInt64, int64_t>(ctx, val);
-            else if constexpr (std::is_unsigned_v<Integer>)
-                return unwrap_integer<JS_ToUint32, uint32_t>(ctx, val);
+            if (JS_IsBigInt(val))
+            {
+                if constexpr (std::is_unsigned_v<Integer>)
+                    return unwrap_integer<JS_ToBigUint64, uint64_t>(ctx, val);
+                else
+                    return unwrap_integer<JS_ToBigInt64, int64_t>(ctx, val);
+            }
             else
-                return unwrap_integer<JS_ToInt32, int32_t>(ctx, val);
+            {
+                if constexpr (sizeof(Integer) > sizeof(int32_t))
+                    return unwrap_integer<JS_ToInt64, int64_t>(ctx, val);
+                else if constexpr (std::is_unsigned_v<Integer>)
+                    return unwrap_integer<JS_ToUint32, uint32_t>(ctx, val);
+                else
+                    return unwrap_integer<JS_ToInt32, int32_t>(ctx, val);
+            }
         }
 
         static JSValue wrap(JSContext* ctx, Integer val)
@@ -360,29 +377,32 @@ namespace qjs
         }
     private:
         template<auto F, typename R>
-        inline static Integer unwrap_integer(JSContext* ctx, JSValueConst val)
+        static Integer unwrap_integer(JSContext* ctx, JSValueConst val)
         {
             R result;
             if (F(ctx, &result, val) != 0)
                 throw exception(ctx);
 
-            if (!std::in_range<Integer>(result))
-                throw exception(ctx, JS_RANGE_ERROR, "Could not unwrap integer into %s", qjs_nameof<Integer>());
+            if constexpr (detail::needs_range_check<R, Integer>)
+                if (!std::in_range<Integer>(result))
+                    throw exception(ctx, JS_RANGE_ERROR, "Could not unwrap value into %s", qjs_nameof<Integer>());
 
             return static_cast<Integer>(result);
         }
 
         template<auto F, typename R>
-        inline static JSValue wrap_integer(JSContext* ctx, Integer val)
+        static JSValue wrap_integer(JSContext* ctx, Integer val)
         {
-            if (!std::in_range<R>(val))
-                throw exception(ctx, JS_RANGE_ERROR, "Could not wrap integer into %s", qjs_nameof<R>());
+            if constexpr (detail::needs_range_check<Integer, R>)
+                if (!std::in_range<R>(val))
+                    throw exception(ctx, JS_RANGE_ERROR, "Could not wrap value into %s", qjs_nameof<R>());
+
             return F(ctx, static_cast<R>(val));
         }
     };
 
     /** Conversion traits for floating point values. */
-    template<std::floating_point Float> requires (sizeof(Float) <= sizeof(double))
+    template<std::floating_point Float>
     struct js_traits<Float>
     {
         static Float unwrap(JSContext* ctx, JSValueConst val)
@@ -393,8 +413,12 @@ namespace qjs
             return static_cast<Float>(result);
         }
 
-        static JSValue wrap(JSContext* ctx, Float val) noexcept
+        static JSValue wrap(JSContext* ctx, Float val)
         {
+            if constexpr (detail::needs_range_check<Float, double>)
+                if (val < std::numeric_limits<double>::lowest() || val > std::numeric_limits<double>::max())
+                    throw exception(ctx, JS_RANGE_ERROR, "Could not wrap value into %s", qjs_nameof<Float>());
+
             return JS_NewFloat64(ctx, static_cast<double>(val));
         }
     };
@@ -486,7 +510,7 @@ namespace qjs
             std::optional<std::variant<Ts...>> result;
             if (JS_IsString(val))
                 result = unwrap_match<is_string_like>(ctx, val);
-            else if (JS_VALUE_GET_TAG(val) == JS_TAG_INT)
+            else if (JS_VALUE_GET_TAG(val) == JS_TAG_INT || JS_IsBigInt(val))
                 result = unwrap_match<is_integer>(ctx, val);
             else if (JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(val)))
                 result = unwrap_match<std::is_floating_point>(ctx, val);
