@@ -74,7 +74,7 @@ namespace qjs
         static T unwrap_tuple(JSContext* ctx, JSValueConst val)
         {
             int64_t length;
-            if (JS_GetLength(ctx, val, &length) != 0)
+            if (!JS_IsArray(val) || JS_GetLength(ctx, val, &length) != 0)
             {
                 throw exception(ctx, JS_TYPE_ERROR,
                     "js_traits<%s>::unwrap expects array", qjs_nameof<T>());
@@ -455,9 +455,14 @@ namespace qjs
     {
         static std::optional<unwrap_result_t<T>> unwrap(JSContext* ctx, JSValueConst val) noexcept
         {
-            if (JS_IsNull(val) || JS_IsUndefined(val))
+            try
+            {
+                return js_traits<std::decay_t<T>>::unwrap(ctx, val);
+            }
+            catch (const exception&)
+            {
                 return std::nullopt;
-            return js_traits<std::decay_t<T>>::unwrap(ctx, val);
+            }
         }
 
         static JSValue wrap(JSContext* ctx, const std::optional<T>& val) noexcept
