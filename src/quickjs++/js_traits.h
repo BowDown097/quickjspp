@@ -415,8 +415,9 @@ namespace qjs
 
         static JSValue wrap(JSContext* ctx, Float val)
         {
+            using dbl_lim = std::numeric_limits<double>;
             if constexpr (detail::needs_range_check<Float, double>)
-                if (val < std::numeric_limits<double>::lowest() || val > std::numeric_limits<double>::max())
+                if (std::isfinite(val) && (val < dbl_lim::lowest() || val > dbl_lim::max()))
                     throw exception(ctx, JS_RANGE_ERROR, "Could not wrap value into %s", qjs_nameof<Float>());
 
             return JS_NewFloat64(ctx, static_cast<double>(val));
