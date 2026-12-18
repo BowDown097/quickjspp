@@ -224,14 +224,24 @@ namespace qjs
         template<typename T, has_property_traits Key>
         std::optional<unwrap_result_t<T>> lookup(Key key) const
         {
-            if (!ctx || JS_IsNull(v) || JS_IsUndefined(v))
-                return std::nullopt;
+            return detail::lookup<T>(ctx, v, std::move(key));
+        }
 
-            JSValue property = property_traits<std::decay_t<Key>>::get(ctx, v, key);
-            if (JS_IsNull(property) || JS_IsUndefined(property))
-                return std::nullopt;
+        /** Variant of lookup which returns a default-initialized unwrap_result_t<T> on failure.
+         *  unwrap_result_t<T> must be default-initializable.
+         */
+        template<typename T, has_property_traits Key>
+            requires std::default_initializable<unwrap_result_t<T>>
+        unwrap_result_t<T> lookup_or_default(Key key) const
+        {
+            return detail::lookup_or_default<T>(ctx, v, std::move(key));
+        }
 
-            return detail::unwrap_free<T>(ctx, property);
+        /** Variant of lookup which returns the given default value on failure. */
+        template<typename T, has_property_traits Key>
+        unwrap_result_t<T> lookup_or_default(Key key, unwrap_result_t<T> default_value) const
+        {
+            return detail::lookup_or_default<T>(ctx, v, std::move(key), std::move(default_value));
         }
 
         template<typename Key, typename Value>

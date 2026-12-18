@@ -26,12 +26,6 @@ template<typename T>
 
 namespace qjs
 {
-    /** The return type of js_traits<T>::unwrap. Note that this type is not necessarily the same as T. */
-    template<typename T>
-    using unwrap_result_t = decltype(
-        js_traits<std::decay_t<T>>::unwrap(std::declval<JSContext*>(), std::declval<JSValueConst>())
-    );
-
     template<typename T>
     struct rest : std::vector<T>
     {
@@ -99,6 +93,28 @@ namespace qjs
         JSContext* m_ctx;
         T m_value;
     };
+
+    /** Concept satisfied by any type that has a proper associated implementation of js_traits. */
+    template<typename T>
+    concept has_js_traits = requires(JSContext* ctx) {
+        { js_traits<std::decay_t<T>>::unwrap(ctx, std::declval<JSValueConst>()) };
+        { js_traits<std::decay_t<T>>::wrap(ctx, std::declval<T>()) } -> std::same_as<JSValue>;
+    };
+
+    /** Concept satisfied by any type that has a proper associated implementation of property_traits. */
+    template<typename T>
+    concept has_property_traits = requires(JSContext* ctx, JSValue this_obj) {
+        { property_traits<std::decay_t<T>>::get(ctx, this_obj, std::declval<T>()) }
+            -> std::same_as<JSValue>;
+        { property_traits<std::decay_t<T>>::set(ctx, this_obj, std::declval<T>(), std::declval<JSValue>()) }
+            -> std::same_as<void>;
+    };
+
+    /** The return type of js_traits<T>::unwrap. Note that this type is not necessarily the same as T. */
+    template<typename T>
+    using unwrap_result_t = decltype(
+        js_traits<std::decay_t<T>>::unwrap(std::declval<JSContext*>(), std::declval<JSValueConst>())
+    );
 
     namespace detail
     {
@@ -188,6 +204,38 @@ namespace qjs
             return js_traits<std::decay_t<T>>::unwrap(ctx, val);
         }
 
+        /** Free function variant of qjs::value::lookup. */
+        template<typename T, has_property_traits Key>
+        std::optional<unwrap_result_t<T>> lookup(JSContext* ctx, JSValueConst val, Key key)
+        {
+            if (!ctx || JS_IsNull(val) || JS_IsUndefined(val))
+                return std::nullopt;
+
+            JSValue property = property_traits<std::decay_t<Key>>::get(ctx, val, key);
+            if (JS_IsNull(property) || JS_IsUndefined(property))
+                return std::nullopt;
+
+            return unwrap_free<T>(ctx, property);
+        }
+
+        /** Free function variant of qjs::value::lookup_or_default. */
+        template<typename T, has_property_traits Key>
+            requires std::default_initializable<unwrap_result_t<T>>
+        unwrap_result_t<T> lookup_or_default(JSContext* ctx, JSValueConst val, Key key)
+        {
+            auto result = lookup<T>(ctx, val, key);
+            return result ? std::move(*result) : unwrap_result_t<T>{};
+        }
+
+        /** Free function variant of qjs::value::lookup_or_default. */
+        template<typename T, has_property_traits Key>
+        unwrap_result_t<T> lookup_or_default(
+            JSContext* ctx, JSValueConst val, Key key, unwrap_result_t<T> default_value)
+        {
+            auto result = lookup<T>(ctx, val, key);
+            return result ? std::move(*result) : std::move(default_value);
+        }
+
         /** Immutable view over a QuickJS string which frees the string on destruction. */
         template<typename CharT, auto Dtor, typename DtorInT = CharT>
         class jsbasic_string_view : public std::basic_string_view<CharT>
@@ -270,20 +318,4 @@ namespace qjs
     {
         return fwrapper<Function, PassThis> { std::forward<Function>(function), name };
     }
-
-    /** Concept satisfied by any type that has a proper associated implementation of js_traits. */
-    template<typename T>
-    concept has_js_traits = requires(JSContext* ctx) {
-        { js_traits<std::decay_t<T>>::unwrap(ctx, std::declval<JSValueConst>()) };
-        { js_traits<std::decay_t<T>>::wrap(ctx, std::declval<T>()) } -> std::same_as<JSValue>;
-    };
-
-    /** Concept satisfied by any type that has a proper associated implementation of property_traits. */
-    template<typename T>
-    concept has_property_traits = requires(JSContext* ctx, JSValue this_obj) {
-        { property_traits<std::decay_t<T>>::get(ctx, this_obj, std::declval<T>()) }
-            -> std::same_as<JSValue>;
-        { property_traits<std::decay_t<T>>::set(ctx, this_obj, std::declval<T>(), std::declval<JSValue>()) }
-            -> std::same_as<void>;
-    };
 }
