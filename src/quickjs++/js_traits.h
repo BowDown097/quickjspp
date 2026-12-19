@@ -3,7 +3,6 @@
 #include <cinttypes>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <unordered_map>
 #include <utility>

@@ -1,6 +1,7 @@
 #pragma once
 #include "quickjs_fwd.h"
 #include <nameof.hpp>
+#include <optional>
 #include <quickjs.h>
 #include <vector>
 
